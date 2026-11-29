@@ -4865,7 +4865,16 @@ compute_hash_index_bits (EMACS_UINT size)
 	   (/* Vector sizes fit into both ptrdiff_t and size_t.  */
 	    (max (PTRDIFF_MAX, SIZE_MAX)
 	     / max (max (sizeof h.hash, sizeof h.index),
-		    max (sizeof h.next, 2 * sizeof (Lisp_Object))))
+		    max (sizeof h.next,
+#if defined HAVE_MPS && defined USE_EPHEMERON_POOL
+			 sizeof h.kv->pairs[0]
+#elif defined HAVE_MPS && !defined USE_EPHEMERON_POOL
+			 2 * sizeof h.kv.keys->contents[0]
+#else
+			 2 * sizeof h.kv.keys[0]
+#endif
+			)
+		   ))
 	    - 1));
 
   /* Use next higher power of 2.  This works even for size=0.  */
@@ -4965,6 +4974,7 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
 {
   eassert (SYMBOLP (test->name));
   eassert (0 <= size && size <= MOST_POSITIVE_FIXNUM);
+
 #if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
   if (weak != Weak_None)
     {
@@ -4972,6 +4982,7 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
     }
 #endif
   c_bit_width_t index_bits = compute_hash_index_bits (size);
+
   struct Lisp_Hash_Table *h = allocate_hash_table ();
 
   h->test = test;

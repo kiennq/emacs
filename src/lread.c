@@ -3570,7 +3570,7 @@ skip_space_and_comments (source_t *source)
   unreadchar (source, c);
 }
 
-struct read_stack rdstack = {NULL, 0, 0};
+static struct read_stack rdstack = {NULL, 0, 0};
 
 #ifndef HAVE_MPS
 void
@@ -3640,7 +3640,7 @@ grow_read_stack (void)
   struct read_stack *rs = &rdstack;
   eassert (rs->sp == rs->size);
 #ifdef HAVE_MPS
-  igc_grow_rdstack (rs);
+  rs->stack = igc_xpalloc_rdstack (rs->stack, &rs->size, 1, -1);
 #else
   rs->stack = xpalloc (rs->stack, &rs->size, 1, -1, sizeof *rs->stack);
 #endif
@@ -5075,7 +5075,11 @@ DEFUN ("obarray-clear", Fobarray_clear, Sobarray_clear, 1, 1, 0,
   for (ptrdiff_t i = 0; i < new_size; i++)
     kv_vector_data (new_buckets)[i] = make_fixnum (0);
 
-  hash_table_free_kv (o, o->buckets, obarray_size (o));
+#ifdef HAVE_MPS
+  hash_table_free_kv (o, o->buckets, -1 /* ignored */);
+#else
+  hash_table_free_bytes (o->buckets, obarray_size (o) * sizeof *o->buckets);
+#endif
   o->buckets = new_buckets;
   o->size_bits = new_bits;
   o->count = 0;

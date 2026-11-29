@@ -2737,6 +2737,7 @@ hash_table_contents (struct Lisp_Hash_Table *h, ptrdiff_t *count)
   }
 
   eassert (size == n);
+  eassert (n >= 0);
   *count = n;
   return kv;
 }
