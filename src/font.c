@@ -4769,7 +4769,6 @@ GSTRING.  */)
 	}
       gstring = larger_vector (gstring,
 			       LGSTRING_GLYPH_LEN (gstring), -1);
->>>>>>> upstream/master
     }
   if (i == 6)
     return Qnil;
