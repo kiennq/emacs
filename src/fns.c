@@ -4864,17 +4864,8 @@ compute_hash_index_bits (EMACS_UINT size)
 		MOST_POSITIVE_FIXNUM),
 	   (/* Vector sizes fit into both ptrdiff_t and size_t.  */
 	    (max (PTRDIFF_MAX, SIZE_MAX)
-	     / max (max (sizeof h.hash, sizeof h.index),
-		    max (sizeof h.next,
-#if defined HAVE_MPS && defined USE_EPHEMERON_POOL
-			 sizeof h.kv->pairs[0]
-#elif defined HAVE_MPS && !defined USE_EPHEMERON_POOL
-			 2 * sizeof h.kv.keys->contents[0]
-#else
-			 2 * sizeof h.kv.keys[0]
-#endif
-			)
-		   ))
+	     / max (max (sizeof h.hash[0], sizeof h.index[0]),
+		    max (sizeof h.next[0], 2 * sizeof (Lisp_Object))))
 	    - 1));
 
   /* Use next higher power of 2.  This works even for size=0.  */
@@ -5012,8 +5003,7 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
 
       h->index_bits = index_bits;
       ptrdiff_t index_size = hash_table_index_size (h);
-      h->index
-	= hash_table_alloc_bytes (index_size * sizeof *h->index);
+      h->index = hash_table_alloc_bytes (index_size * sizeof *h->index);
       for (ptrdiff_t i = 0; i < index_size; i++)
 	h->index[i] = -1;
 
@@ -5072,6 +5062,8 @@ hash_table_kv_ndeleted (hash_table_kv kv)
   return NILP (kv->ndeleted) ? 0 : XFIXNUM (kv->ndeleted);
 }
 
+/* Return the number of entries that the GC has deleted.  This can be
+   non-zero only for weak hash tables.  */
 static size_t
 hash_table_ndeleted (struct Lisp_Hash_Table *h)
 {
@@ -5314,50 +5306,6 @@ weak_hash_table_thaw (Lisp_Object weak_hash_table)
 }
 #endif
 
-void
-hash_table_rehash (struct Lisp_Hash_Table *h)
-{
-  if (h->count == 0)
-    return;
-
-  ptrdiff_t j = 0;
-  for (ptrdiff_t i = 0; i < h->table_size; ++i)
-    if (!hash_unused_entry_key_p (HASH_KEY (h, i)))
-      {
-	set_hash_key_slot (h, j, HASH_KEY (h, i));
-	set_hash_value_slot (h, j, HASH_VALUE (h, i));
-	h->hash[j] = h->hash[i];
-	++j;
-      }
-
-  hash_table_kv_init (h->kv, j, h->table_size);
-
-  if (h->count < h->table_size)
-    {
-      for (ptrdiff_t i = h->count; i < h->table_size - 1; ++i)
-	h->next[i] = i + 1;
-      h->next[h->table_size - 1] = -1;
-      h->next_free = h->count;
-    }
-  else
-    h->next_free = -1;
-
-  ptrdiff_t index_size = hash_table_index_size (h);
-  for (ptrdiff_t i = 0; i < index_size; i++)
-    h->index[i] = -1;
-
-  for (ptrdiff_t i = 0; i < h->count; i++)
-    {
-      Lisp_Object key = HASH_KEY (h, i);
-      hash_hash_t hash_code = hash_from_key (h, key);
-      eassert (HASH_HASH (h, i) == hash_code);
-      ptrdiff_t start_of_bucket = hash_index_index (h, hash_code);
-      set_hash_hash_slot (h, i, hash_code);
-      set_hash_next_slot (h, i, HASH_INDEX (h, start_of_bucket));
-      set_hash_index_slot (h, start_of_bucket, i);
-    }
-}
-
 /* Look up KEY with hash HASH in table H.
    Return entry index or -1 if none.  */
 static ptrdiff_t
@@ -5515,9 +5463,6 @@ keep_entry_p (hash_table_weakness_t weakness,
     case Weak_Value:         return strong_value;
     case Weak_Key_Or_Value:  return strong_key || strong_value;
     case Weak_Key_And_Value: return strong_key && strong_value;
-#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
-    case Weak_Key_Strong_Value: return strong_key;
-#endif
     }
   emacs_abort();
 }

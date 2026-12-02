@@ -3118,7 +3118,6 @@ extern hash_hash_t weak_hash_from_key (struct Lisp_Weak_Hash_Table *h, Lisp_Obje
 #endif
 
 void hash_table_thaw (Lisp_Object hash_table);
-void hash_table_rehash (struct Lisp_Hash_Table *h);
 
 /* Default size for hash tables if not specified.  */
 
@@ -6611,7 +6610,9 @@ maybe_gc (void)
 struct emacs_value_tag { Lisp_Object v; };
 
 /* Pseudovector type for global references.  The pseudovector tag is
-   PVEC_MODULE_GLOBAL_REFERENCE.  */
+   PVEC_MODULE_GLOBAL_REFERENCE.  These values are not handed out to
+   Lisp code but need be Lisp_Objects because they are stored in a
+   Lisp_Hash_Table (Vmodule_refs_hash).  */
 /* FIXME/igc: can/should this be merged with gc_handle?  */
 
 struct module_global_reference
