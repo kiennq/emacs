@@ -4901,17 +4901,26 @@ hash_table_kv_init (hash_table_kv kv, size_t start, size_t end)
     }
 }
 
-hash_table_kv
-hash_table_kv_create (size_t size, hash_table_weakness_t w)
+static hash_table_kv
+hash_table_kv_alloc_uninit (size_t size, hash_table_weakness_t w)
 {
-#ifndef USE_EPHEMERON_POOL
-  hash_table_kv kv2 = {
+#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
+  hash_table_kv kv = {
     .keys = hash_table_alloc_kv (NULL, size),
     .values = hash_table_alloc_kv (NULL, size),
   };
+#elif defined HAVE_MPS && defined USE_EPHEMERON_POOL
+  hash_table_kv kv = igc_make_pair_vector (size, w);
 #else
-  hash_table_kv kv2 = igc_make_pair_vector (size, w);
+  hash_table_kv kv = hash_table_alloc_bytes (2 * size * sizeof kv[0]);
 #endif
+  return kv;
+}
+
+hash_table_kv
+hash_table_kv_create (size_t size, hash_table_weakness_t w)
+{
+  hash_table_kv kv2 = hash_table_kv_alloc_uninit (size, w);
   hash_table_kv_init (kv2, 0, size);
   return kv2;
 }
@@ -4920,13 +4929,8 @@ static hash_table_kv
 hash_table_kv_resize (hash_table_kv kv, hash_table_weakness_t w,
 		      size_t old_size, size_t new_size)
 {
-#ifndef USE_EPHEMERON_POOL
-  hash_table_kv kv2 = {
-    .keys = hash_table_alloc_kv (NULL, new_size),
-    .values = hash_table_alloc_kv (NULL, new_size),
-  };
-#else
-  hash_table_kv kv2 =  igc_make_pair_vector (new_size, w);
+  hash_table_kv kv2 = hash_table_kv_alloc_uninit (new_size, w);
+#if defined HAVE_MPS && defined USE_EPHEMERON_POOL
   eassert (kv == NULL || NILP (kv->ndeleted));
 #endif
   for (size_t i = 0; i < old_size; i++)
@@ -4941,10 +4945,12 @@ hash_table_kv_resize (hash_table_kv kv, hash_table_weakness_t w,
 void
 hash_table_kv_free (hash_table_kv kv, size_t old_size)
 {
-#ifndef USE_EPHEMERON_POOL
+#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
   hash_table_free_kv (NULL, kv.keys, old_size);
   hash_table_free_kv (NULL, kv.values, old_size);
+#elif defined HAVE_MPS && defined USE_EPHEMERON_POOL
 #else
+  hash_table_free_kv (NULL, kv, old_size);
 #endif
 }
 
