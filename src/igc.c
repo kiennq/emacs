@@ -133,13 +133,13 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 # ifndef HASH_Lisp_Overlay_AF021DC256
 #  error "struct Lisp_Overlay changed"
 # endif
-# ifndef HASH_Lisp_Finalizer_7DACDD23C5
+# ifndef HASH_Lisp_Finalizer_2474158F30
 #  error "struct Lisp_Finalizer changed"
 # endif
 # ifndef HASH_Lisp_Bignum_EC99943321
 #  error "struct Lisp_Bignum changed"
 # endif
-# ifndef HASH_Lisp_Float_4F10F019A4
+# ifndef HASH_Lisp_Float_34AC5C6759
 #  error "struct Lisp_Float changed"
 # endif
 # ifndef HASH_Lisp_Buffer_Local_Value_B1EFDA61AE
@@ -157,7 +157,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 # ifndef HASH_vectorlike_header_AF1B22D957
 #  error "struct vectorlike_header changed"
 # endif
-# ifndef HASH_Lisp_Hash_Table_6E179645B8
+# ifndef HASH_Lisp_Hash_Table_A3CED61F36
 #  error "struct Lisp_Hash_Table changed"
 # endif
 # ifndef HASH_Lisp_Weak_Hash_Table_7C5D3EDAD7
@@ -575,15 +575,10 @@ static const char *pvec_type_names[] = {
 #ifndef USE_EPHEMERON_POOL
   "PVEC_WEAK_HASH_TABLE",
 #endif
-#ifndef IN_MY_FORK
   "PVEC_OBARRAY",
-#endif
   "PVEC_TERMINAL",
   "PVEC_WINDOW_CONFIGURATION",
   "PVEC_SUBR",
-#ifdef IN_MY_FORK
-  "PVEC_PACKAGE",
-#endif
   "PVEC_OTHER",
   "PVEC_XWIDGET",
   "PVEC_XWIDGET_VIEW",
@@ -679,10 +674,9 @@ header_exthdr (const union igc_header *h)
 
 unsigned igc_header_hash (union igc_header *h);
 size_t igc_header_nwords (const union igc_header *h);
-enum igc_obj_type igc_header_type (union igc_header *h);
 
 enum igc_obj_type
-igc_header_type (union igc_header *h)
+igc_header_type (const union igc_header *h)
 {
   if (header_tag (h) == IGC_TAG_EXTHDR)
     return header_exthdr (h)->obj_type;
@@ -985,6 +979,7 @@ struct igc_thread
   mps_ap_t ephemeron_ap;
 #endif
   mps_ap_t immovable_ap;
+  mps_ap_t handler_ap;
 
   /* Quick access to the roots used for bytecode stack and control
      stack.  */
@@ -1050,6 +1045,8 @@ struct igc
 #endif
   mps_fmt_t immovable_fmt;
   mps_pool_t immovable_pool;
+  mps_fmt_t handler_fmt;
+  mps_pool_t handler_pool;
 
   /* Registered roots.  */
   struct igc_root_list *roots;
@@ -1575,11 +1572,7 @@ fix_symbol (mps_ss_t ss, struct Lisp_Symbol *sym)
     IGC_FIX12_OBJ (ss, &sym->u.s.name);
     IGC_FIX12_OBJ (ss, &sym->u.s.function);
     IGC_FIX12_OBJ (ss, &sym->u.s.plist);
-#ifdef IN_MY_FORK
-    IGC_FIX12_OBJ (ss, &sym->u.s.package);
-#else
     IGC_FIX12_HEADER (ss, &sym->u.s.next);
-#endif
     switch (sym->u.s.redirect)
       {
       case SYMBOL_PLAINVAL:
@@ -2039,6 +2032,9 @@ scan_xg_pending_quit_event (mps_ss_t ss, void *start, void *end,
 /* We scan coding_systems ambiguously because that makes fixing the
    cs->source field simpler.  The disadvantage is that more objects get
    pinned.  */
+/* FIXME: Stop relying on interior pointer pinnning.  Pin the object
+   referenced by cs->source in some other way so that we don't have to
+   fix it here and can scan the rest at RankEXACT.  */
 static mps_res_t
 scan_coding_system (mps_ss_t ss, void *start, void *end,
 		    void *closure)
@@ -2246,6 +2242,12 @@ fix_handler (mps_ss_t ss, struct handler *h)
     IGC_FIX12_OBJ (ss, &h->val);
     IGC_FIX12_HEADER (ss, &h->next);
     IGC_FIX12_HEADER (ss, &h->nextfree);
+    /* We don't trace the jmp_buf h->jmp because we assume that it only
+       contains references to objects that are already pinned.
+       Specifically, we assume that the jmp_buf contains only the values
+       of callee-saved registers and that the values of the registers
+       are either still in registers or have been saved to the stack by
+       some callee.  */
   }
   MPS_SCAN_END (ss);
   return MPS_RES_OK;
@@ -3245,8 +3247,6 @@ fix_finalizer (mps_ss_t ss, struct Lisp_Finalizer *f)
   MPS_SCAN_BEGIN (ss)
   {
     IGC_FIX_CALL_FN (ss, f, fix_vectorlike);
-    IGC_FIX12_PVEC (ss, &f->next);
-    IGC_FIX12_PVEC (ss, &f->prev);
   }
   MPS_SCAN_END (ss);
   return MPS_RES_OK;
@@ -3317,7 +3317,6 @@ fix_global_ref (mps_ss_t ss, struct module_global_reference *r)
 }
 #endif
 
-#ifndef IN_MY_FORK
 static mps_res_t
 fix_obarray (mps_ss_t ss, struct Lisp_Obarray *o)
 {
@@ -3328,7 +3327,6 @@ fix_obarray (mps_ss_t ss, struct Lisp_Obarray *o)
   MPS_SCAN_END (ss);
   return MPS_RES_OK;
 }
-#endif
 
 #ifdef HAVE_TREE_SITTER
 static mps_res_t
@@ -3355,11 +3353,9 @@ fix_vector (mps_ss_t ss, struct Lisp_Vector *v)
   {
     switch (pseudo_vector_type (v))
       {
-#ifndef IN_MY_FORK
       case PVEC_OBARRAY:
 	IGC_FIX_CALL_FN (ss, v, fix_obarray);
 	break;
-#endif
 
       case PVEC_BUFFER:
 	IGC_FIX_CALL_FN (ss, v, fix_buffer);
@@ -3480,9 +3476,6 @@ fix_vector (mps_ss_t ss, struct Lisp_Vector *v)
       case PVEC_CLOSURE:
       case PVEC_RECORD:
       case PVEC_OTHER:
-#ifdef IN_MY_FORK
-      case PVEC_PACKAGE:
-#endif
 	IGC_FIX_CALL_FN (ss, v, fix_vectorlike);
 	break;
       }
@@ -3665,30 +3658,29 @@ igc_root_create_ambig (void *start, void *end, const char* label)
 }
 
 void
-igc_root_create_exact (Lisp_Object *start, Lisp_Object *end)
+igc_root_create_exact (Lisp_Object *start, Lisp_Object *end,
+		       const char *label)
 {
-  root_create_exact (global_igc, start, end, scan_exact, "exact");
+  root_create_exact (global_igc, start, end, scan_exact, label);
 }
 
 static void
-root_create_exact_ptr (struct igc *gc, void *var_addr)
+root_create_exact_ptr (struct igc *gc, void *var_addr, const char *label)
 {
   char *start = var_addr;
   char *end = start + sizeof (void *);
-  root_create_exact (gc, start, end, scan_ptr_exact, "exact-ptr");
+  root_create_exact (gc, start, end, scan_ptr_exact, label);
 }
 
 void
-igc_root_create_exact_ptr (void *var_addr)
+igc_root_create_exact_ptr2 (void *var_addr, const char *label)
 {
-  root_create_exact_ptr (global_igc, var_addr);
+  igc_assert (label[0] == '&');
+  root_create_exact_ptr (global_igc, var_addr, label + 1);
 }
 
-static void
-root_create_terminal_list (struct igc *gc)
-{
-  root_create_exact_ptr (gc, &terminal_list);
-}
+#define ROOT_CREATE_EXACT_PTR(gc, var) \
+  root_create_exact_ptr ((gc), &(var), "" #var)
 
 static void
 root_create_bc (struct igc_thread_list *t)
@@ -3888,6 +3880,14 @@ create_thread_aps (struct igc_thread *t)
   res = create_ephemeron_ap (&t->ephemeron_ap, gc->ephemeron_pool);
   IGC_CHECK_RES (res);
 #endif
+  if (alignof (struct handler) != IGC_ALIGN)
+    {
+      res = mps_ap_create_k (&t->handler_ap, gc->handler_pool,
+			     mps_args_none);
+      IGC_CHECK_RES (res);
+    }
+  else
+    t->handler_ap = t->dflt_ap;
 }
 
 static struct igc_thread_list *
@@ -4210,10 +4210,16 @@ igc_xpalloc_rdstack (struct read_stack_entry *stack, ptrdiff_t *size,
   return new_stack;
 }
 
+/* FIXME: During profiling, specpdl has rank ambiguous, but here we
+   always use rank exact.  Use ambiguous when needed.  */
 union specbinding *
 igc_xpalloc_specpdl (union specbinding *pdlvec, ptrdiff_t *pdlvecsize,
 		     ptrdiff_t nitems_incr_min, ptrdiff_t nitems_max)
 {
+  struct igc_root_list *r = root_find (pdlvec);
+  if (!r && r->d.ambig)
+    /* Not yet implemented.  */
+    emacs_abort ();
   return igc_xpalloc (pdlvec, pdlvecsize, nitems_incr_min, nitems_max,
 		      sizeof *pdlvec, root_create_specpdl, "specpdl");
 }
@@ -4428,26 +4434,14 @@ finalize_subr (struct Lisp_Subr *subr)
 }
 #endif
 
-static Lisp_Object
-finalizer_handler (Lisp_Object args)
-{
-  add_to_log ("finalizer failed: %S", args);
-  return Qnil;
-}
-
 static void
 finalize_finalizer (struct Lisp_Finalizer *f)
 {
   Lisp_Object fun = f->function;
-  if (!NILP (fun))
+  if (!NILP (fun))		/* FIXME: can fun ever be nil?  */
     {
       f->function = Qnil;
-      unchain_finalizer (f);
-      specpdl_ref count = SPECPDL_INDEX ();
-      ++number_finalizers_run;
-      specbind (Qinhibit_quit, Qt);
-      internal_condition_case_1 (call0, fun, Qt, finalizer_handler);
-      unbind_to (count, Qnil);
+      run_finalizer_function (fun);
     }
 }
 
@@ -4521,9 +4515,7 @@ finalize_vector (mps_addr_t v)
       finalize_finalizer (v);
       break;
 
-#ifndef IN_MY_FORK
     case PVEC_OBARRAY:
-#endif
     case PVEC_HASH_TABLE:
 #ifndef USE_EPHEMERON_POOL
     case PVEC_WEAK_HASH_TABLE:
@@ -4535,9 +4527,6 @@ finalize_vector (mps_addr_t v)
     case PVEC_SQLITE:
     case PVEC_TS_NODE:
     case PVEC_NORMAL_VECTOR:
-#ifdef IN_MY_FORK
-    case PVEC_PACKAGE:
-#endif
     case PVEC_WINDOW_CONFIGURATION:
     case PVEC_BUFFER:
     case PVEC_FRAME:
@@ -4634,9 +4623,7 @@ maybe_finalize (mps_addr_t ref, enum pvec_type tag)
       }
       break;
 
-#ifndef IN_MY_FORK
     case PVEC_OBARRAY:
-#endif
     case PVEC_HASH_TABLE:
 #ifndef USE_EPHEMERON_POOL
     case PVEC_WEAK_HASH_TABLE:
@@ -4663,9 +4650,6 @@ maybe_finalize (mps_addr_t ref, enum pvec_type tag)
     case PVEC_CHAR_TABLE:
     case PVEC_SUB_CHAR_TABLE:
     case PVEC_RECORD:
-#ifdef IN_MY_FORK
-    case PVEC_PACKAGE:
-#endif
     case PVEC_MODULE_GLOBAL_REFERENCE:
     case PVEC_BIGNUM:
       break;
@@ -4972,13 +4956,15 @@ thread_ap (enum igc_obj_type type)
     case IGC_OBJ_FACE:
     case IGC_OBJ_FACE_CACHE:
     case IGC_OBJ_BLV:
-    case IGC_OBJ_HANDLER:
       return t->d.dflt_ap;
 
     case IGC_OBJ_STRING_DATA:
     case IGC_OBJ_FLOAT:
     case IGC_OBJ_BYTES:
       return t->d.leaf_ap;
+
+    case IGC_OBJ_HANDLER:
+      return t->d.handler_ap;
     }
   emacs_abort ();
 }
@@ -5508,19 +5494,12 @@ igc_make_blv (void)
   return blv;
 }
 
-void *
-igc_alloc_handler (void)
+struct handler*
+igc_make_handler (void)
 {
-#if defined DARWIN_OS && defined __arm64__
-  /* This was changed to use malloc and a root for Windows 64-bit,
-     AFAIU.  I don't understand why it is necessary on macOS/arm64, it
-     produces ~700 roots, and I did not have a problem using MPS
-     memory from the beginning.  Don't rock the boat too much, so only
-     for the case I know. --gerd  */
+  static_assert (sizeof (struct handler) % alignof (struct handler) == 0);
   struct handler *h = alloc (sizeof *h, IGC_OBJ_HANDLER);
-#else
-  struct handler *h = igc_xzalloc_ambig (sizeof *h, "handler");
-#endif
+  eassert (addr_is_aligned (h, alignof (struct handler)));
   return h;
 }
 
@@ -5605,6 +5584,14 @@ make_fake_entry_pins (const char *name)
 		make_uint (global_igc->pins->capacity));
 }
 
+static Lisp_Object
+make_fake_entry_hash (const char *name)
+{
+  return list4 (build_string (name), Qnil,
+		make_uint (hash_table_allocated_bytes),
+	       Qnil);
+}
+
 DEFUN ("igc-info", Figc_info, Sigc_info, 0, 0, 0,
        doc: /* Return information about incremental GC.
 The return value is a list of elements describing the various
@@ -5657,6 +5644,7 @@ IGC statistics:
 		     mps_arena_spare_committed, a),
     make_fake_entry ("commit-limit", NULL, mps_arena_commit_limit, a),
     make_fake_entry ("committed", NULL, mps_arena_committed, a),
+    make_fake_entry_hash ("hash-table-allocated-bytes"),
     make_fake_entry_pins ("pins (used, capacity)"),
   };
   for (size_t i = 0; i < countof (fake_entries); i++)
@@ -5883,13 +5871,13 @@ make_arena (struct igc *gc)
 }
 
 static mps_fmt_t
-make_dflt_fmt (struct igc *gc)
+make_dflt_fmt_2 (struct igc *gc, size_t align)
 {
   mps_res_t res;
   mps_fmt_t fmt;
   MPS_ARGS_BEGIN (args)
   {
-    MPS_ARGS_ADD (args, MPS_KEY_FMT_ALIGN, IGC_ALIGN);
+    MPS_ARGS_ADD (args, MPS_KEY_FMT_ALIGN, align);
     /* Don't use in-band headers.  I suspect they have problems,
        specifically amcSegScanNailedRange calls NailboardGet with a
        client address, which calls NailboardGet, and one can see that
@@ -5906,6 +5894,18 @@ make_dflt_fmt (struct igc *gc)
   MPS_ARGS_END (args);
   IGC_CHECK_RES (res);
   return fmt;
+}
+
+static mps_fmt_t
+make_dflt_fmt (struct igc *gc)
+{
+  return make_dflt_fmt_2 (gc, IGC_ALIGN);
+}
+
+static mps_fmt_t
+make_handler_fmt (struct igc *gc)
+{
+  return make_dflt_fmt_2 (gc, alignof (struct handler));
 }
 
 static mps_pool_t
@@ -5987,19 +5987,24 @@ make_igc (void)
 #endif
   gc->immovable_fmt = make_dflt_fmt (gc);
   gc->immovable_pool = make_pool_amc (gc, gc->immovable_fmt);
+  if (alignof (struct handler) != IGC_ALIGN)
+    {
+      gc->handler_fmt = make_handler_fmt (gc);
+      gc->handler_pool = make_pool_amc (gc, gc->handler_fmt);
+    }
 
   root_create_buffer (gc, &buffer_defaults);
   root_create_buffer (gc, &buffer_local_symbols);
   root_create_staticvec (gc);
   root_create_lispsym (gc);
-  root_create_terminal_list (gc);
+  ROOT_CREATE_EXACT_PTR (gc, terminal_list);
   root_create_tty_list (gc);
   root_create_main_thread (gc);
-  root_create_exact_ptr (gc, &current_thread);
-  root_create_exact_ptr (gc, &all_threads);
+  ROOT_CREATE_EXACT_PTR (gc, current_thread);
+  ROOT_CREATE_EXACT_PTR (gc, all_threads);
   root_create_kbd_buffer (gc);
-  root_create_exact_ptr (gc, &buffer_before_last_command_or_undo);
-  root_create_exact_ptr (gc, &space_glyph.frame);
+  ROOT_CREATE_EXACT_PTR (gc, buffer_before_last_command_or_undo);
+  ROOT_CREATE_EXACT_PTR (gc, space_glyph.frame);
   root_create_coding_system (gc, &safe_terminal_coding);
 #if defined (USE_GTK) && ! defined (HAVE_PGTK)
   root_create_xg_pending_quit_event (gc);

@@ -31,7 +31,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <fcntl.h>
 
 #include "lisp.h"
-#include "igc.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 /* Only MS-DOS does not define `subprocesses'.  */
 #ifdef subprocesses
@@ -316,8 +319,6 @@ static Lisp_Object Vprocess_alist;
 static int proc_buffered_char[FD_SETSIZE];
 
 /* Table of `struct coding-system' for each process.  */
-/* FIXME/igc: this is a large structure containing only a few MPS
-   references, and never freed after allocation.  Use exact refs.  */
 static struct coding_system *proc_decode_coding_system[FD_SETSIZE];
 static struct coding_system *proc_encode_coding_system[FD_SETSIZE];
 
@@ -6300,7 +6301,7 @@ read_process_output (Lisp_Object proc, int channel)
   char *chars;
 
   USE_SAFE_ALLOCA;
-  chars = SAFE_ALLOCA (sizeof coding->carryover + readmax);
+  chars = SAFE_ALLOCA_NOPRO (sizeof coding->carryover + readmax);
 
   if (carryover)
     /* See the comment above.  */
@@ -8880,7 +8881,9 @@ init_process_emacs (int sockfd)
   kbd_is_on_hold = 0;
 
 #ifdef HAVE_MPS
-  igc_root_create_exact (chan_process, chan_process + countof (chan_process));
+  igc_root_create_exact (chan_process,
+			 chan_process + countof (chan_process),
+			 "chan_process[]");
 #endif
 }
 

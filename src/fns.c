@@ -34,11 +34,14 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "coding.h"
 #include "composite.h"
 #include "buffer.h"
-#include "igc.h"
 #include "intervals.h"
 #include "pdumper.h"
 #include "window.h"
 #include "gnutls.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef HAVE_TREE_SITTER
 #include "treesit.h"
@@ -5004,7 +5007,9 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
       h->next_free = 0;
     }
 
+#ifndef HAVE_MPS
   h->next_weak = NULL;
+#endif
   h->mutable = true;
   return make_lisp_hash_table (h);
 }

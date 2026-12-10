@@ -41,13 +41,16 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 #include "coding.h"
 #include "fontset.h"
 #include "frame.h"
-#include "igc.h"
 #include "keyboard.h"
 #include "menu.h" /* for w32_menu_show */
 #include "termchar.h"
 #include "termhooks.h"
 #include "termopts.h"
 #include "window.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef WINDOWSNT
 # include "w32.h" /* for filename_from_utf16, filename_from_ansi */

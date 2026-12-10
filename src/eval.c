@@ -23,7 +23,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <limits.h>
 #include <stdlib.h>
 #include "lisp.h"
-#include "igc.h"
 #include "blockinput.h"
 #include "commands.h"
 #include "keyboard.h"
@@ -31,7 +30,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "buffer.h"
 #include "pdumper.h"
 #include "atimer.h"
-#include "igc.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 /* Non-nil means record all fset's and provide's, to be undone
    if the file being autoloaded is not fully loaded.
@@ -249,7 +251,7 @@ init_eval (void)
        This is important since handlerlist->nextfree holds the freelist
        which would otherwise leak every time we unwind back to top-level.   */
 #ifdef HAVE_MPS
-    handlerlist_sentinel = igc_alloc_handler ();
+    handlerlist_sentinel = igc_make_handler ();
 #else
     handlerlist_sentinel = xzalloc (sizeof (struct handler));
 #endif
@@ -1404,6 +1406,23 @@ usage: (catch TAG BODY...)  */)
 
 #define clobbered_eassert(E) static_assert (sizeof (E) != 0)
 
+#ifdef HAVE_MPS
+static void
+clear_handler (struct handler *h)
+{
+  h->val = Qnil;
+  h->tag_or_ch = Qnil;
+  h->type = HANDLER_FREE;
+}
+
+static void
+clear_handlers (struct handler *h)
+{
+  for (; h && h->type != HANDLER_FREE; h = h->nextfree)
+    clear_handler (h);
+}
+#endif
+
 void
 pop_handler (void)
 {
@@ -1412,8 +1431,7 @@ pop_handler (void)
   handlerlist = new;
 #ifdef HAVE_MPS
   eassert (new->nextfree == old);
-  old->val = Qnil;
-  old->tag_or_ch = Qnil;
+  clear_handlers (old);
 #endif
 }
 
@@ -1882,10 +1900,15 @@ struct handler *
 push_handler_nosignal (Lisp_Object tag_ch_val, enum handlertype handlertype)
 {
   struct handler *c = handlerlist->nextfree;
+#ifdef HAVE_MPS
+  eassert ((uintptr_t) c % alignof (struct handler) == 0);
+  if (c && c->type != HANDLER_FREE)
+    clear_handlers (c->nextfree);
+#endif
   if (!c)
     {
 #ifdef HAVE_MPS
-      c = igc_alloc_handler ();
+      c = igc_make_handler ();
 #else
       c = malloc (sizeof *c);
       if (!c)

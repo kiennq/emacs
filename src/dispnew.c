@@ -25,7 +25,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 #include "sysstdio.h"
 
 #include "lisp.h"
-#include "igc.h"
 #include "termchar.h"
 /* cm.h must come after dispextern.h on Windows.  */
 #include "blockinput.h"
@@ -43,6 +42,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 #include "tparam.h"
 #include "window.h"
 #include "xwidget.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef HAVE_ANDROID
 # include "android.h"

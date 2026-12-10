@@ -19,6 +19,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #include <config.h>
 
+#ifdef HAVE_MPS
+# pragma GCC diagnostic push
+# pragma GCC diagnostic ignored "-Wunused-macros"
+#endif
+
 #ifdef HAVE_MALLOC_H
 # include <malloc.h>
 #endif
@@ -34,7 +39,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #endif
 
 #include "lisp.h"
-#include "igc.h"
 #include "bignum.h"
 #include "dispextern.h"
 #include "intervals.h"
@@ -50,6 +54,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "process.h"
 #include "termhooks.h"		/* For struct terminal.  */
 #include "itree.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
+
 #ifdef HAVE_WINDOW_SYSTEM
 #include TERM_HEADER
 #endif /* HAVE_WINDOW_SYSTEM */
@@ -185,11 +194,6 @@ union emacs_align_type
 #endif
 };
 
-#ifdef HAVE_MPS
-# pragma GCC diagnostic push
-# pragma GCC diagnostic ignored "-Wunused-macros"
-#endif	/* HAVE_MPS */
-
 /* MALLOC_SIZE_NEAR (N) is a good number to pass to malloc when
    allocating a block of memory with size close to N bytes.
    For best results N should be a power of 2.
@@ -282,7 +286,7 @@ static struct gcstat
 
 /* Total size of ancillary arrays of all allocated hash-table and obarray
    objects, both dead and alive.  This number is always kept up-to-date.  */
-static ptrdiff_t hash_table_allocated_bytes = 0;
+ptrdiff_t hash_table_allocated_bytes = 0;
 
 #ifndef HAVE_MPS
 #ifdef GMALLOC_REL_ALLOC
@@ -492,6 +496,7 @@ tally_consing (ptrdiff_t nbytes)
   consing_until_gc -= nbytes;
 }
 
+#ifndef HAVE_MPS
 /* Head of a circularly-linked list of extant finalizers. */
 struct Lisp_Finalizer finalizers;
 
@@ -500,6 +505,7 @@ struct Lisp_Finalizer finalizers;
    not a local inside garbage_collect, in case we GC again while
    running finalizers.  */
 struct Lisp_Finalizer doomed_finalizers;
+#endif
 
 
 /************************************************************************
@@ -1307,7 +1313,7 @@ mark_interval_tree_1 (INTERVAL i, void *dummy)
 
 /* Mark the interval tree rooted in I.  */
 
-void
+static void
 mark_interval_tree (INTERVAL i)
 {
   if (i && !interval_marked_p (i))
@@ -3380,7 +3386,7 @@ sweep_vectors (void)
    with room for LEN Lisp_Objects.  LEN must be positive and
    at most VECTOR_ELTS_MAX.  */
 
-struct Lisp_Vector *
+static struct Lisp_Vector *
 allocate_vectorlike (ptrdiff_t len, bool clearit)
 {
 #ifdef HAVE_MPS
@@ -3909,6 +3915,7 @@ make_user_ptr (void (*finalizer) (void *), void *p)
 }
 #endif
 
+#ifndef HAVE_MPS
 static void
 init_finalizer_list (struct Lisp_Finalizer *head)
 {
@@ -3940,8 +3947,6 @@ unchain_finalizer (struct Lisp_Finalizer *finalizer)
       finalizer->prev = finalizer->next = NULL;
     }
 }
-
-#ifndef HAVE_MPS
 
 static void
 mark_finalizer_list (struct Lisp_Finalizer *head)
@@ -3977,6 +3982,7 @@ queue_doomed_finalizers (struct Lisp_Finalizer *dest,
       finalizer = next;
     }
 }
+#endif // not HAVE_MPS
 
 static Lisp_Object
 run_finalizer_handler (Lisp_Object args)
@@ -3997,6 +4003,8 @@ run_finalizer_function (Lisp_Object function)
   internal_condition_case_1 (call0, function, Qt, run_finalizer_handler);
   unbind_to (count, Qnil);
 }
+
+#ifndef HAVE_MPS
 
 static void
 run_finalizers (struct Lisp_Finalizer *finalizers)
@@ -4032,8 +4040,10 @@ FUNCTION.  FUNCTION will be run once per finalizer object.  */)
   struct Lisp_Finalizer *finalizer
     = ALLOCATE_PSEUDOVECTOR (struct Lisp_Finalizer, function, PVEC_FINALIZER);
   finalizer->function = function;
+#ifndef HAVE_MPS
   finalizer->prev = finalizer->next = NULL;
   finalizer_insert (&finalizers, finalizer);
+#endif
   return make_lisp_ptr (finalizer, Lisp_Vectorlike);
 }
 
@@ -4116,7 +4126,7 @@ string_marked_p (const struct Lisp_String *s)
     : XSTRING_MARKED_P (s);
 }
 
-void
+static void
 set_string_marked (struct Lisp_String *s)
 {
   if (pdumper_object_p (s))
@@ -7558,17 +7568,11 @@ init_alloc_once_for_pdumper (void)
 {
 #ifndef HAVE_MPS
   mem_init ();
-#endif
   init_finalizer_list (&finalizers);
   init_finalizer_list (&doomed_finalizers);
+#endif
 #ifdef GMALLOC_REL_ALLOC
   refill_memory_reserve ();
-#endif
-#ifdef HAVE_MPS
-  igc_root_create_exact_ptr (&finalizers.next);
-  igc_root_create_exact_ptr (&finalizers.prev);
-  igc_root_create_exact_ptr (&doomed_finalizers.next);
-  igc_root_create_exact_ptr (&doomed_finalizers.prev);
 #endif
 }
 

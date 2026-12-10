@@ -62,6 +62,12 @@ extern size_t unregister_xmalloc_allocation (void *old, bool scan);
 #define unregister_xmalloc_allocation(old, scan) (void) 0
 #endif
 
+#ifdef HAVE_MPS
+# define eassert_not_mps() eassert (false)
+#else
+# define eassert_not_mps() eassert (true)
+#endif
+
 /* Define a TYPE constant ID as an externally visible name.  Use like this:
 
       DEFINE_GDB_SYMBOL_BEGIN (TYPE, ID)
@@ -2625,7 +2631,6 @@ struct Lisp_Weak_Hash_Table;
 #endif
 
 struct Lisp_Hash_Table;
-struct hash_impl;
 
 /* The type of a hash value stored in the table.
    It's unsigned and a subtype of EMACS_UINT.  */
@@ -2724,6 +2729,9 @@ struct pair_vector
 
 #endif
 
+/* The hash_table_kv typedef along the associated functions is used to
+   allow different representations for the key-and-value vector of
+   hash-tables to share higher level code (to some degree).  */
 #if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
 typedef struct vector_pair hash_table_kv;
 #elif defined HAVE_MPS && defined USE_EPHEMERON_POOL
@@ -2875,10 +2883,12 @@ struct Lisp_Hash_Table
      for recursive attempts to mutate it.  */
   bool_bf mutable : 1;
 
+#ifndef HAVE_MPS
   /* Next weak hash table if this is a weak hash table.  The head of
      the list is in weak_hash_tables.  Used only during garbage
      collection --- at other times, it is NULL.  */
   struct Lisp_Hash_Table *next_weak;
+#endif
 } GCALIGNED_STRUCT;
 
 #if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
@@ -3048,10 +3058,10 @@ extern hash_hash_t weak_hash_from_key (struct Lisp_Weak_Hash_Table *h, Lisp_Obje
                    *dohash_##k##_##v##_end = dohash_##k##_##v##_k	\
                                              + HASH_TABLE_SIZE (h),	\
 		   *dohash_##k##_##v##_base = dohash_##k##_##v##_k,     \
-                   k, v;						\
+		   k, v MAYBE_UNUSED;					\
        dohash_##k##_##v##_k < dohash_##k##_##v##_end			\
 	 && (k = dohash_##k##_##v##_k[0],				\
-	     v = dohash_##k##_##v##_v[0], /*maybe unused*/ (void)v,	\
+	     v = dohash_##k##_##v##_v[0],				\
 	     true);							\
        eassert (dohash_##k##_##v##_base == kv_vector_data ((h)->kv.keys) \
 		&& dohash_##k##_##v##_end				\
@@ -3067,7 +3077,7 @@ extern hash_hash_t weak_hash_from_key (struct Lisp_Weak_Hash_Table *h, Lisp_Obje
 # define DOHASH(h, k, v)                                            \
   for (Lisp_Object _dohash_i = make_fixnum (0),                     \
 		   _dohash_end = make_fixnum (HASH_TABLE_SIZE (h)), \
-		   k, v;                                            \
+		   k, v MAYBE_UNUSED;				    \
        XFIXNUM (_dohash_i) < XFIXNUM (_dohash_end)                  \
        && (k = HASH_KEY (h, XFIXNUM (_dohash_i)),                   \
 	  v = HASH_VALUE (h, XFIXNUM (_dohash_i)), true);           \
@@ -3083,10 +3093,10 @@ extern hash_hash_t weak_hash_from_key (struct Lisp_Weak_Hash_Table *h, Lisp_Obje
                    *dohash_##k##_##v##_end = dohash_##k##_##v##_kv	\
                                              + 2 * HASH_TABLE_SIZE (h),	\
 	           *dohash_##k##_##v##_base = dohash_##k##_##v##_kv,	\
-                   k, v;						\
+		   k, v MAYBE_UNUSED;					\
        dohash_##k##_##v##_kv < dohash_##k##_##v##_end			\
        && (k = dohash_##k##_##v##_kv[0],				\
-           v = dohash_##k##_##v##_kv[1], /*maybe unused*/ (void)v,      \
+           v = dohash_##k##_##v##_kv[1],				\
            true);			                                \
        eassert (dohash_##k##_##v##_base == (h)->kv			\
 		&& dohash_##k##_##v##_end				\
@@ -3332,14 +3342,18 @@ struct Lisp_Finalizer
        FUNCTION when it is reachable _only_ through finalizers.  */
     Lisp_Object function;
 
+#ifndef HAVE_MPS
     /* Circular list of all active weak references.  */
     struct Lisp_Finalizer *prev;
     struct Lisp_Finalizer *next;
+#endif
   } GCALIGNED_STRUCT;
 
+#ifndef HAVE_MPS
 extern struct Lisp_Finalizer finalizers;
 extern struct Lisp_Finalizer doomed_finalizers;
 void unchain_finalizer (struct Lisp_Finalizer *finalizer);
+#endif
 
 INLINE bool
 FINALIZERP (Lisp_Object x)
@@ -3561,7 +3575,6 @@ KBOARD_OBJFWDP (lispfwd a)
 struct Lisp_Float
 {
   GC_HEADER
-  int type;
   union
   {
     double data;
@@ -4222,6 +4235,9 @@ record_in_backtrace (Lisp_Object function, Lisp_Object *args, ptrdiff_t nargs)
    N next conditions.  */
 
 enum handlertype {
+#ifdef HAVE_MPS
+  HANDLER_FREE,			/* Used to mark popped handlers.  */
+#endif
   CATCHER,                      /* Entry for 'catch'.
                                    'tag_or_ch' holds the catch's tag.
                                    'val' holds the retval during longjmp.  */
@@ -4870,9 +4886,8 @@ extern void parse_str_as_multibyte (const unsigned char *, ptrdiff_t,
 				    ptrdiff_t *, ptrdiff_t *);
 
 /* Defined in alloc.c.  */
-extern ptrdiff_t pure_bytes_used_lisp;
-struct Lisp_Vector *allocate_vectorlike (ptrdiff_t len, bool clearit);
 extern void run_finalizer_function (Lisp_Object function);
+extern ptrdiff_t hash_table_allocated_bytes;
 extern intptr_t garbage_collection_inhibited;
 extern void malloc_warning (const char *);
 extern AVOID memory_full (size_t);
@@ -5115,8 +5130,10 @@ void *hash_table_alloc_bytes (ptrdiff_t nbytes)
   ATTRIBUTE_MALLOC_SIZE ((1))
   ATTRIBUTE_DEALLOC (hash_table_free_bytes, 1) ATTRIBUTE_RETURNS_NONNULL;
 
-Lisp_KV_Vector hash_table_alloc_kv (void *h, ptrdiff_t nobjs);
 void hash_table_free_kv (void *h, Lisp_KV_Vector p, ptrdiff_t nobjs);
+Lisp_KV_Vector hash_table_alloc_kv (void *h, ptrdiff_t nobjs)
+  ATTRIBUTE_MALLOC
+  ATTRIBUTE_DEALLOC (hash_table_free_kv, 2);
 
 /* Defined in gmalloc.c.  */
 #ifdef GMALLOC_REL_ALLOC
@@ -5496,9 +5513,6 @@ XMODULE_FUNCTION (Lisp_Object o)
 typedef void (*module_funcptr) (void);
 
 /* Defined in alloc.c.  */
-void set_string_marked (struct Lisp_String *s);
-void mark_interval_tree (INTERVAL i);
-
 extern Lisp_Object make_user_ptr (void (*finalizer) (void *), void *p);
 
 /* Defined in emacs-module.c.  */

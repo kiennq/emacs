@@ -46,8 +46,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "bignum.h"
 #include "treesit.h"
 
-/* FIXME/igc: include igc-types.h only if HAVE_MPS  */
-#include "igc-types.h"
 #ifdef HAVE_MPS
 # include "igc.h"
 #endif
@@ -235,6 +233,8 @@ enum
    EMACS_RELOC_TYPE_BITS = 3,
    EMACS_RELOC_LENGTH_BITS = DUMP_OFF_WIDTH - EMACS_RELOC_TYPE_BITS
   };
+
+static_assert (RELOC_EMACS_EMACS_LV < (1 << EMACS_RELOC_TYPE_BITS));
 
 struct emacs_reloc
 {
@@ -584,7 +584,7 @@ struct dump_context
 
   /* List of hash tables that have been dumped.  */
   Lisp_Object hash_tables;
-#ifdef HAVE_MPS
+#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
   /* List of weak hash tables that have been dumped.  */
   Lisp_Object weak_hash_tables;
 #endif
@@ -700,8 +700,8 @@ static Lisp_Object
 dump_ptr_referrer (const char *label, void const *address)
 {
   char buf[128];
-  buf[0] = '\0';
-  sprintf (buf, "%s @ %p", label, address);
+  if (sizeof buf <= snprintf (buf, sizeof buf, "%s @ %p", label, address))
+    strcpy (buf + sizeof buf - 4, "...");
   return build_string (buf);
 }
 
@@ -952,7 +952,9 @@ dump_igc_finish_obj (struct dump_context *ctx)
       char *base = (char *) ctx->buf + ctx->igc_base_offset;
       char *end = (char *) ctx->buf + ctx->offset;
       eassert (end > base);
-      char *should_end = igc_dump_finish_obj (ctx->igc_obj_dumped, ctx->igc_type, base, end);
+      char *should_end
+	= igc_dump_finish_obj (ctx->igc_obj_dumped, ctx->igc_type,
+			       base, end);
       eassert (should_end >= end);
       dump_write_zero (ctx, should_end - end);
       if (ctx->flags.record_object_starts)
@@ -966,6 +968,69 @@ dump_igc_finish_obj (struct dump_context *ctx)
   ctx->igc_base_offset = -1;
 }
 # endif // HAVE_MPS
+
+#ifdef HAVE_MPS
+# define ADDR_OF_GC_HEADER(OBJ) (&(OBJ)->gc_header)
+#else
+union igc_header;
+# define ADDR_OF_GC_HEADER(OBJ) ((union igc_header *) NULL)
+#endif
+
+static const union igc_header *
+cons_gc_header (const struct Lisp_Cons *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+pvec_gc_header (const struct vectorlike_header *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+interval_gc_header (const struct interval *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+string_gc_header (const struct Lisp_String *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+itree_node_gc_header (const struct itree_node *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+float_gc_header (const struct Lisp_Float *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+blv_gc_header (const struct Lisp_Buffer_Local_Value *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+static const union igc_header *
+symbol_gc_header (const struct Lisp_Symbol *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+
+#if defined HAVE_MPS && defined USE_EPHEMERON_POOL
+static const union igc_header *
+pair_vector_gc_header (const struct pair_vector *obj)
+{
+  return ADDR_OF_GC_HEADER (obj);
+}
+#endif
 
 static dump_off
 dump_object_start_1 (struct dump_context *ctx,
@@ -984,15 +1049,18 @@ dump_object_start_1 (struct dump_context *ctx,
 }
 
 static dump_off
-dump_object_start (struct dump_context *ctx, const void *in, enum igc_obj_type type,
-		   void *out, dump_off outsz)
+dump_object_start (struct dump_context *ctx,
+		   const union igc_header *in, void *out,
+		   dump_off outsz)
 {
   dump_off offset = dump_object_start_1 (ctx, out, outsz);
-# ifdef HAVE_MPS
+#ifdef HAVE_MPS
+  const union igc_header *h = in;
+  enum igc_obj_type type = igc_header_type (h);
   dump_igc_start_obj (ctx, type, in);
   ctx->obj_offset = ctx->offset;
   offset = ctx->offset;
-# endif
+#endif
   return offset;
 }
 
@@ -1485,9 +1553,11 @@ dump_enqueue_object (struct dump_context *ctx,
           /* Note that we call dump_queue_enqueue even if the object
              is already on the normal queue: multiple enqueue calls
              can increase the object's weight.  */
-	  if (state == DUMP_OBJECT_ON_NORMAL_QUEUE)
-	    dump_queue_enqueue (&ctx->dump_queue, object, ctx->offset,
-				weight);
+          if (state == DUMP_OBJECT_ON_NORMAL_QUEUE)
+            dump_queue_enqueue (&ctx->dump_queue,
+                                object,
+                                ctx->offset,
+                                weight);
         }
     }
   /* Always remember the path to this object.  */
@@ -2098,7 +2168,7 @@ dump_object_start_pseudovector (struct dump_context *ctx,
 {
   eassert (in_hdr->size & PSEUDOVECTOR_FLAG);
   ptrdiff_t vec_size = vectorlike_nbytes (in_hdr);
-  dump_object_start (ctx, in_hdr, IGC_OBJ_VECTOR, out_hdr, vec_size);
+  dump_object_start (ctx, pvec_gc_header (in_hdr), out_hdr, vec_size);
   *out_hdr = *in_hdr;
 }
 
@@ -2137,7 +2207,7 @@ dump_cons (struct dump_context *ctx, const struct Lisp_Cons *cons)
 # error "Lisp_Cons changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct Lisp_Cons out;
-  dump_object_start (ctx, cons, IGC_OBJ_CONS, &out, sizeof (out));
+  dump_object_start (ctx, cons_gc_header (cons), &out, sizeof (out));
   dump_field_lv (ctx, &out, cons, &cons->u.s.car, WEIGHT_STRONG);
   dump_field_lv (ctx, &out, cons, &cons->u.s.u.cdr, WEIGHT_NORMAL);
   return dump_object_finish (ctx, &out, sizeof (out));
@@ -2153,7 +2223,8 @@ dump_interval_tree (struct dump_context *ctx,
 #endif
   /* TODO: output tree breadth-first?  */
   struct interval out;
-  dump_object_start (ctx, tree, IGC_OBJ_INTERVAL, &out, sizeof (out));
+  dump_object_start (ctx, interval_gc_header (tree), &out,
+		     sizeof (out));
   DUMP_FIELD_COPY (&out, tree, total_length);
   DUMP_FIELD_COPY (&out, tree, position);
   if (tree->left)
@@ -2208,7 +2279,8 @@ dump_string (struct dump_context *ctx, const struct Lisp_String *string)
      better by emitting a relocation instead of bothering to copy the
      string data.  */
   struct Lisp_String out;
-  dump_object_start (ctx, string, IGC_OBJ_STRING, &out, sizeof (out));
+  dump_object_start (ctx, string_gc_header (string), &out,
+		     sizeof (out));
   DUMP_FIELD_COPY (&out, string, u.s.size);
   DUMP_FIELD_COPY (&out, string, u.s.size_byte);
   if (string->u.s.intervals)
@@ -2265,7 +2337,8 @@ dump_interval_node (struct dump_context *ctx, struct itree_node *node)
 # error "itree_node changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct itree_node out;
-  dump_object_start (ctx, node, IGC_OBJ_ITREE_NODE, &out, sizeof (out));
+  dump_object_start (ctx, itree_node_gc_header (node), &out,
+		     sizeof (out));
   if (node->parent)
     dump_field_fixup_later (ctx, &out, node, &node->parent);
   if (node->left)
@@ -2317,6 +2390,7 @@ dump_overlay (struct dump_context *ctx, const struct Lisp_Overlay *overlay)
   return offset;
 }
 
+#ifndef HAVE_MPS
 static void
 dump_field_finalizer_ref (struct dump_context *ctx,
                           void *out,
@@ -2330,12 +2404,13 @@ dump_field_finalizer_ref (struct dump_context *ctx,
                           Lisp_Vectorlike,
                           WEIGHT_NORMAL);
 }
+#endif
 
 static dump_off
 dump_finalizer (struct dump_context *ctx,
                 const struct Lisp_Finalizer *finalizer)
 {
-#if CHECK_STRUCTS && !defined (HASH_Lisp_Finalizer_7DACDD23C5)
+#if CHECK_STRUCTS && !defined (HASH_Lisp_Finalizer_2474158F30)
 # error "Lisp_Finalizer changed. See CHECK_STRUCTS comment in config.h."
 #endif
   START_DUMP_PVEC (ctx, &finalizer->header, struct Lisp_Finalizer, out);
@@ -2343,8 +2418,10 @@ dump_finalizer (struct dump_context *ctx,
      only Lisp field, finalizer->function, manually, so we can give it
      a low weight.  */
   dump_field_lv (ctx, out, finalizer, &finalizer->function, WEIGHT_NONE);
+#ifndef HAVE_MPS
   dump_field_finalizer_ref (ctx, out, finalizer, &finalizer->prev);
   dump_field_finalizer_ref (ctx, out, finalizer, &finalizer->next);
+#endif
   return finish_dump_pvec (ctx, &out->header);
 }
 
@@ -2417,12 +2494,13 @@ dump_bignum (struct dump_context *ctx, Lisp_Object object)
 static dump_off
 dump_float (struct dump_context *ctx, const struct Lisp_Float *lfloat)
 {
-#if CHECK_STRUCTS && !defined (HASH_Lisp_Float_4F10F019A4)
+#if CHECK_STRUCTS && !defined HASH_Lisp_Float_34AC5C6759
 # error "Lisp_Float changed. See CHECK_STRUCTS comment in config.h."
 #endif
   eassert (ctx->header.cold_start);
   struct Lisp_Float out;
-  dump_object_start (ctx, lfloat, IGC_OBJ_FLOAT, &out, sizeof (out));
+  dump_object_start (ctx, float_gc_header (lfloat), &out,
+		     sizeof (out));
   DUMP_FIELD_COPY (&out, lfloat, u.data);
   return dump_object_finish (ctx, &out, sizeof (out));
 }
@@ -2469,7 +2547,7 @@ dump_blv (struct dump_context *ctx,
 # error "Lisp_Buffer_Local_Value changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct Lisp_Buffer_Local_Value out;
-  dump_object_start (ctx, blv, IGC_OBJ_BLV, &out, sizeof (out));
+  dump_object_start (ctx, blv_gc_header (blv), &out, sizeof (out));
   DUMP_FIELD_COPY (&out, blv, local_if_set);
   DUMP_FIELD_COPY (&out, blv, found);
   if (blv->fwd)
@@ -2564,7 +2642,8 @@ dump_symbol (struct dump_context *ctx, Lisp_Object object,
 
   struct Lisp_Symbol *symbol = XSYMBOL (object);
   struct Lisp_Symbol out;
-  dump_object_start (ctx, symbol, IGC_OBJ_SYMBOL, &out, sizeof (out));
+  dump_object_start (ctx, symbol_gc_header (symbol), &out,
+		     sizeof (out));
 #ifndef HAVE_MPS
   eassert (symbol->u.s.gcmarkbit == 0);
 #endif
@@ -2664,7 +2743,7 @@ dump_vectorlike_generic (struct dump_context *ctx,
 		   + sizeof (out.min_char)) };
       static_assert (sz <= DUMP_OFF_MAX);
       prefix_start_offset
-	= dump_object_start (ctx, sct, IGC_OBJ_VECTOR, &out, sz);
+	= dump_object_start (ctx, pvec_gc_header (header), &out, sz);
       DUMP_FIELD_COPY (&out, sct, header.size);
       DUMP_FIELD_COPY (&out, sct, depth);
       DUMP_FIELD_COPY (&out, sct, min_char);
@@ -2674,7 +2753,9 @@ dump_vectorlike_generic (struct dump_context *ctx,
   else
     {
       struct vectorlike_header out;
-      prefix_start_offset = dump_object_start (ctx, header, IGC_OBJ_VECTOR, &out, sizeof (out));
+      prefix_start_offset
+	= dump_object_start (ctx, pvec_gc_header (header), &out,
+			     sizeof (out));
       DUMP_FIELD_COPY (&out, header, size);
       offset = dump_object_finish_1 (ctx, &out, sizeof (out));
       skip = 0;
@@ -2746,7 +2827,7 @@ static dump_off
 dump_hash_table_list (struct dump_context *ctx)
 {
   dump_off offset = ctx->offset;
-#ifdef HAVE_MPS
+#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
   if (!NILP (ctx->hash_tables) || !NILP (ctx->weak_hash_tables))
     offset = dump_object (ctx, CALLN (Fvconcat, ctx->hash_tables, ctx->weak_hash_tables));
 #else
@@ -2830,8 +2911,9 @@ dump_hash_table_kv (struct dump_context *ctx,
   dump_align_output (ctx, DUMP_ALIGNMENT);
   struct pair_vector out;
   size_t hdr_size = offsetof (struct pair_vector, pairs);
-  dump_off kv_start = dump_object_start (ctx, kv, IGC_OBJ_PAIR_VECTOR,
-					 &out, hdr_size);
+  dump_off kv_start
+    = dump_object_start (ctx, pair_vector_gc_header (kv), &out,
+			 hdr_size);
   DUMP_FIELD_COPY (&out, kv, gc_header);
   eassert (NILP (kv->ndeleted));
   DUMP_FIELD_COPY (&out, kv, ndeleted);
@@ -2892,7 +2974,7 @@ dump_hash_table_kv_part (struct dump_context *ctx,
 static dump_off
 dump_hash_table (struct dump_context *ctx, Lisp_Object object)
 {
-#if CHECK_STRUCTS && !defined HASH_Lisp_Hash_Table_6E179645B8
+#if CHECK_STRUCTS && !defined HASH_Lisp_Hash_Table_A3CED61F36
 # error "Lisp_Hash_Table changed. See CHECK_STRUCTS comment in config.h."
 #endif
   const struct Lisp_Hash_Table *hash_in = XHASH_TABLE (object);
@@ -2916,7 +2998,9 @@ dump_hash_table (struct dump_context *ctx, Lisp_Object object)
   DUMP_FIELD_COPY (out, hash, mutable);
   DUMP_FIELD_COPY (out, hash, frozen_test);
   dump_field_fixup_later (ctx, out, hash, &hash->kv);
+#ifndef HAVE_MPS
   eassert (hash->next_weak == NULL);
+#endif
   dump_off offset = finish_dump_pvec (ctx, &out->header);
   dump_hash_table_kv_part (ctx, offset, hash);
   return offset;
@@ -2954,7 +3038,6 @@ dump_obarray (struct dump_context *ctx, Lisp_Object object)
   const struct Lisp_Obarray *in_oa = XOBARRAY (object);
   struct Lisp_Obarray munged_oa = *in_oa;
   struct Lisp_Obarray *oa = &munged_oa;
-  /* FIXME: make sure igc_header is output */
   START_DUMP_PVEC (ctx, &in_oa->header, struct Lisp_Obarray, out);
   dump_pseudovector_lisp_fields (ctx, &out->header, &oa->header);
   DUMP_FIELD_COPY (out, oa, count);
@@ -3148,7 +3231,8 @@ dump_subr (struct dump_context *ctx, const struct Lisp_Subr *subr)
 # error "Lisp_Subr changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct Lisp_Subr out;
-  dump_object_start (ctx, subr, IGC_OBJ_VECTOR, &out, sizeof (out));
+  dump_object_start (ctx, pvec_gc_header (&subr->header), &out,
+		     sizeof (out));
   DUMP_FIELD_COPY (&out, subr, header.size);
 #ifdef HAVE_NATIVE_COMP
   bool non_primitive = !NILP (subr->native_comp_u);
@@ -3327,8 +3411,10 @@ dump_vectorlike (struct dump_context *ctx,
     case PVEC_TS_NODE:
       break;
     }
-  char msg[60];
-  snprintf (msg, sizeof msg, "pseudovector type %d", (int) ptype);
+  int iptype = ptype;
+  static char const fmt[] = "pseudovector type %d";
+  char msg[sizeof fmt - sizeof "%d" + INT_STRLEN_BOUND (iptype) + 1];
+  sprintf (msg, fmt, iptype);
   error_unsupported_dump_object (ctx, lv, msg);
 }
 
@@ -3532,6 +3618,7 @@ dump_charset_table (struct dump_context *ctx)
   return offset;
 }
 
+#ifndef HAVE_MPS
 static void
 dump_finalizer_list_head_ptr (struct dump_context *ctx,
                               struct Lisp_Finalizer **ptr)
@@ -3543,6 +3630,7 @@ dump_finalizer_list_head_ptr (struct dump_context *ctx,
        dump_object_for_offset (ctx,
 			       make_lisp_ptr (value, Lisp_Vectorlike)));
 }
+#endif
 
 static void
 dump_metadata_for_pdumper (struct dump_context *ctx)
@@ -4584,10 +4672,12 @@ types.  */)
   dump_roots (ctx);
 
   dump_charset_table (ctx);
+#ifndef HAVE_MPS
   dump_finalizer_list_head_ptr (ctx, &finalizers.prev);
   dump_finalizer_list_head_ptr (ctx, &finalizers.next);
   dump_finalizer_list_head_ptr (ctx, &doomed_finalizers.prev);
   dump_finalizer_list_head_ptr (ctx, &doomed_finalizers.next);
+#endif
   dump_drain_user_remembered_data_hot (ctx);
 
   /* We've already remembered all the objects to which GC roots point,
@@ -5145,9 +5235,10 @@ struct dump_memory_map
   void *private;
 };
 
+#ifndef HAVE_MPS
 /* Mark the pages as unneeded, potentially zeroing them, without
    releasing the address space reservation.  */
-void
+static void
 dump_discard_mem (void *mem, size_t size)
 {
 #if VM_SUPPORTED == VM_MS_WINDOWS
@@ -5167,6 +5258,7 @@ dump_discard_mem (void *mem, size_t size)
   (void) mprotect (mem, size, PROT_NONE);
 #endif
 }
+#endif	// HAVE_MPS
 
 static void
 dump_mmap_discard_contents (struct dump_memory_map *map)
@@ -5677,7 +5769,7 @@ pdumper_next_object (struct pdumper_object_it *it)
 }
 #endif
 
-bool
+static bool
 dump_loaded_p (void)
 {
   return dump_public.start != 0;
@@ -5925,7 +6017,8 @@ dump_do_dump_relocation (const uintptr_t dump_base,
 	if (!comp_u->handle)
 	  error ("NULL handle in compilation unit %s", SSDATA (comp_u->file));
 #ifdef HAVE_MPS
-	/* FIXME/igc: needs finalization? */
+	/* symbol_name and native_c_name will be freed by
+	   finalize_subr.  */
 	subr->symbol_name = xstrdup (subr->symbol_name);
 	const char *c_name = xstrdup (subr->native_c_name);
 #else

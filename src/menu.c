@@ -32,7 +32,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "termhooks.h"
 #include "blockinput.h"
 #include "buffer.h"
-#include "igc.h"
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef HAVE_WINDOW_SYSTEM
 #include TERM_HEADER
@@ -840,8 +842,8 @@ digest_single_submenu (int start, int end, bool top_level_items)
     {
       wv = first_wv;
       first_wv = first_wv->contents;
-#ifdef HAVE_MPS
       free_gc_handle (wv->help);
+#ifdef HAVE_MPS
       igc_xfree (wv);
 #else
       xfree (wv);

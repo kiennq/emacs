@@ -51,9 +51,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "coding.h"
 #include "termhooks.h"
 #include "font.h"
-#include "pdumper.h"
-#include "igc.h"
 #include "gc-handles.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef HAVE_SYS_STAT_H
 #include <sys/stat.h>
@@ -5621,7 +5623,12 @@ static void
 canvas_free_unused (void)
 {
   /* Mark all referenced canvases as used (negative width).  */
+#if defined HAVE_MPS && !defined USE_EPHEMERON_POOL
+  Lisp_Object k, v;
+  DOHASH_WEAK (XWEAK_HASH_TABLE (canvas_map), k, v)
+#else
   DOHASH (XHASH_TABLE (canvas_map), k, v)
+#endif
     ((struct canvas *)XFIXNUMPTR (v))->width *= -1;
 
   /* Free unreferenced canvases and remove them from the list.  */

@@ -20,9 +20,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifndef EMACS_IGC_H
 #define EMACS_IGC_H
 
-#include "lisp.h"
+#ifndef HAVE_MPS
+#error "HAVE_MPS not defined"
+#endif
 
-#ifdef HAVE_MPS
+#include "lisp.h"
 
 void igc_break (void);
 void init_igc (void);
@@ -48,7 +50,7 @@ void igc_destroy_global_ref (struct module_global_reference *ref);
 
 Lisp_Object igc_alloc_marker_vector (ptrdiff_t len, Lisp_Object init);
 struct Lisp_Buffer_Local_Value *igc_make_blv (void);
-void *igc_alloc_handler (void);
+struct handler *igc_make_handler (void);
 void *igc_xzalloc_ambig (size_t size, const char *label);
 void *igc_realloc_ambig (void *block, size_t size);
 #ifdef ENABLE_CHECKING
@@ -135,13 +137,17 @@ void igc_on_alloc_main_thread_bc (void);
 void igc_on_staticpros_complete (void);
 void igc_collect (bool incremental);
 void igc_root_create_ambig (void *start, void *end, const char *debug_name);
-void igc_root_create_exact (Lisp_Object *start, Lisp_Object *end);
-void igc_root_create_exact_ptr (void *var_addr);
+void igc_root_create_exact (Lisp_Object *start, Lisp_Object *end,
+			    const char *label);
+void igc_root_create_exact_ptr2 (void *var_addr, const char *label);
+#define igc_root_create_exact_ptr(var_addr) \
+  igc_root_create_exact_ptr2 ((var_addr), "" #var_addr)
 void igc_root_destroy_comp_unit (struct Lisp_Native_Comp_Unit *u);
 void igc_root_destroy_comp_unit_eph (struct Lisp_Native_Comp_Unit *u);
 void *igc_root_create_n (Lisp_Object start[], size_t n);
 void igc_destroy_root_with_start (void *start);
 size_t igc_header_size (void);
+enum igc_obj_type igc_header_type (const union igc_header *h);
 char *igc_dump_finish_obj (void *client, enum igc_obj_type type,
 			   char *base, char *end);
 void igc_dump_check_object_starts (Lisp_Object relocs, void *dump_base,
@@ -169,11 +175,5 @@ void igc_init_header_bytes (union igc_header *,
 			    enum igc_obj_type type, size_t bytes);
 
 extern void igc_scan_for_untraced_objects (void *start, void *end) EXTERNALLY_VISIBLE;
-
-# define eassert_not_mps() eassert (false)
-#else
-# define igc_break() (void) 0
-# define eassert_not_mps() (void) 0
-#endif 	/* HAVE_MPS */
 
 #endif	/* EMACS_IGC_H */

@@ -294,6 +294,7 @@ typedef struct _REPARSE_DATA_BUFFER
 /* For Lisp_Process, serial_configure and serial_open.  */
 #include "process.h"
 #include "systty.h"
+#include "gc-handles.h"
 
 typedef HRESULT (WINAPI *ShGetFolderPath_fn) (IN HWND, IN int,
 					      IN HANDLE, IN DWORD,
@@ -11658,7 +11659,7 @@ ssize_t
 emacs_gnutls_pull (gnutls_transport_ptr_t p, void *buf, size_t sz)
 {
   int n, err;
-  struct Lisp_Process *process = *(struct Lisp_Process **) p;
+  struct Lisp_Process *process = XPROCESS (gc_handle_value (p));
   int fd = process->infd;
 
   n = sys_read (fd, (char *) buf, sz);
@@ -11681,7 +11682,7 @@ ssize_t
 emacs_gnutls_push (gnutls_transport_ptr_t p, const void *buf,
 		   size_t sz)
 {
-  struct Lisp_Process *process = *(struct Lisp_Process **) p;
+  struct Lisp_Process *process = XPROCESS (gc_handle_value (p));
   int fd = process->outfd;
   ssize_t n = sys_write (fd, buf, sz);
 

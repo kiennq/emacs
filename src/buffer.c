@@ -43,8 +43,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "xwidget.h"
 #include "itree.h"
 #include "pdumper.h"
-#include "igc.h"
 #include "text-index.h"
+
+#ifdef HAVE_MPS
+# include "igc.h"
+#endif
 
 #ifdef WINDOWSNT
 #include "w32heap.h"		/* for mmap_* */
@@ -3140,8 +3143,11 @@ overlays_in (ptrdiff_t beg, ptrdiff_t end, bool extend,
       if (extend && idx == len)
         {
 #ifdef HAVE_MPS
-          vec = igc_xpalloc_ambig (vec, len_ptr, 1, OVERLAY_COUNT_MAX,
-				   sizeof *vec, "overlays_in");
+	  /* FIXME/igc: Can we replace this with a stack implemented as
+	     a linked list of vectors where the first small vector is
+	     allocated on the C stack?  */
+	  vec = igc_xpalloc_lisp (vec, len_ptr, 1, OVERLAY_COUNT_MAX,
+				  __func__);
 #else
           vec = xpalloc (vec, len_ptr, 1, OVERLAY_COUNT_MAX,
                          sizeof *vec);
@@ -3432,7 +3438,7 @@ record_overlay_string (struct sortstrlist *ssl, Lisp_Object str,
       eassert (ssl == &overlay_heads || ssl == &overlay_tails);
       ssl->buf = igc_xpalloc_ambig (ssl->buf, &ssl->size, 5, -1,
 				    sizeof *ssl->buf,
-				    "record_overlay_string");
+				    __func__);
 #else
       ssl->buf = xpalloc (ssl->buf, &ssl->size, 5, -1, sizeof *ssl->buf);
 #endif
@@ -3938,7 +3944,7 @@ the buffer if POS is outside of the narrowing.  */)
   len = 10;
   /* We can't use alloca here because overlays_at can call xrealloc.  */
 #ifdef HAVE_MPS
-  overlay_vec = igc_xzalloc_ambig (len * sizeof *overlay_vec, __func__);
+  overlay_vec = igc_xalloc_lisp (len, __func__);
 #else
   overlay_vec = xmalloc (len * sizeof *overlay_vec);
 #endif
@@ -3998,7 +4004,7 @@ the buffer if BEG and/or END are outside of the narrowing.  */)
 
   len = 10;
 #ifdef HAVE_MPS
-  overlay_vec = igc_xzalloc_ambig (len * sizeof *overlay_vec, __func__);
+  overlay_vec = igc_xalloc_lisp (len, __func__);
 #else
   overlay_vec = xmalloc (len * sizeof *overlay_vec);
 #endif
