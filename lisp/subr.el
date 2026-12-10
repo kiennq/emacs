@@ -329,7 +329,7 @@ value of last one, or nil if there are none."
 Evaluate CONDITION at macro-expansion time.  If it is non-nil,
 expand the macro to evaluate all BODY forms sequentially and return
 the value of the last one, or nil if there are none."
-  (declare (indent 1) (debug t))
+  (declare (indent 1) (debug (sexp &rest sexp)))
   (if body
       (if (eval condition lexical-binding)
           (cons 'progn body)
@@ -353,7 +353,7 @@ value of last one, or nil if there are none."
 Evaluate CONDITION at macro-expansion time.  If it is nil,
 expand the macro to evaluate all BODY forms sequentially and return
 the value of the last one, or nil if there are none."
-  (declare (indent 1) (debug t))
+  (declare (indent 1) (debug (sexp &rest sexp)))
   (if body
       (if (eval condition lexical-binding)
           nil
@@ -464,7 +464,7 @@ Otherwise, return result of last form in BODY.
 
 CONDITION can also be a list of error conditions.
 The CONDITION argument is not evaluated.  Do not quote it."
-  (declare (debug t) (indent 1))
+  (declare (debug (sexp body)) (indent 1))
   (cond
    ((and (eq (car-safe condition) 'quote)
          (cdr condition) (null (cddr condition)))
@@ -6228,7 +6228,8 @@ and replace a sub-expression, e.g.
 	(setq matches
 	      (cons (replace-match (if (stringp rep)
 				       rep
-				     (funcall rep (match-string 0 str)))
+				     (save-match-data
+				       (funcall rep (match-string 0 str))))
 				   fixedcase literal str subexp)
 		    (cons (substring string start mb) ; unmatched prefix
 			  matches)))
@@ -7041,13 +7042,20 @@ to deactivate this transient map, regardless of KEEP-PRED."
           (when message
             (let (keys)
               (map-keymap (lambda (key cmd) (and cmd (push key keys))) map)
-              (format-spec (if (stringp message) message "Repeat with %k")
-                           `((?k . ,(mapconcat
-                                     (lambda (key)
-                                       (substitute-command-keys
-                                        (format "\\`%s'"
-                                                (key-description (vector key)))))
-                                     keys ", ")))))))
+              (replace-regexp-in-string
+               "%."
+               (lambda (spec)
+                 (cond
+                  ((equal spec "%%") "%")
+                  ((equal spec "%k")
+                   (mapconcat (lambda (key)
+                                (substitute-command-keys
+                                 (format "\\`%s'"
+                                         (key-description (vector key)))))
+                              keys ", "))
+                  (t (error "Invalid format string"))))
+               (if (stringp message) message "Repeat with %k")
+               t t))))
          (clearfun (make-symbol "clear-transient-map"))
          (exitfun
           (lambda ()
@@ -7876,13 +7884,16 @@ constant time, but this one has to traverse the whole of OBJECT."
   "Like `progn', but display MESSAGE if BODY takes longer than TIMEOUT seconds.
 The MESSAGE form will be evaluated immediately, but the resulting
 string will be displayed only if BODY takes longer than TIMEOUT seconds.
+If TEMP is non-nil, restore the previous message after BODY finishes,
+if any.
 
-\(fn (TIMEOUT MESSAGE) &rest BODY)"
+\(fn (TIMEOUT MESSAGE &optional TEMP) &rest BODY)"
   (declare (indent 1)
-           (debug ((form form) def-body)))
+           (debug ((form form &optional form) def-body)))
   `(funcall-with-delayed-message ,(car args) ,(cadr args)
                                  (lambda ()
-                                   ,@body)))
+                                   ,@body)
+                                 ,(caddr args)))
 
 (defun function-alias-p (func &optional _noerror)
   "Return nil if FUNC is not a function alias.
@@ -8082,7 +8093,7 @@ HANDLERs can either transfer the control via a non-local exit,
 or return normally.  If a handler returns normally, the search for an
 error handler continues from where it left off."
   ;; FIXME: Completion support as in `condition-case'?
-  (declare (indent 1) (debug ((&rest (sexp form)) body)))
+  (declare (indent 1) (debug ((&rest (sexp form)) def-body)))
   (let ((args '()))
     (dolist (cond+handler handlers)
       (let ((handler (car (cdr cond+handler)))

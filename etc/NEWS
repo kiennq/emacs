@@ -216,6 +216,9 @@ The default value for 'backup-by-copying-when-privileged-mismatch'
 is increased from 200 to 999 (500 on macOS).  The new value aligns
 with the range of user ids assigned by modern sysadmin tools.
 
++++
+** In 'context-menu-mode', "`" at read-only text invokes 'context-menu-open'.
+
 
 * Editing Changes in Emacs 32.1
 
@@ -459,6 +462,18 @@ and will parse dispatch reader macros as expression prefixes.  It uses a
 new function 'lisp-mode-syntax-propertize' as the value of
 'syntax-propertize-function' in Lisp mode.
 
+** SGML & HTML mode
+
+*** New option to prevent 'sgml-close-tag' from inserting optional end tags.
+When the new 'sgml-omit-optional-close-tags' customization variable is
+non-nil, 'sgml-close-tag' won't insert optional end tags such as "</p>".
+
+*** Return value of 'sgml-close-tag' now indicates whether it closed an element.
+
+*** The lists of unclosed and empty tags have been updated.
+The 'sgml-unclosed-tags' and 'sgml-empty-tags' lists now include all
+the HTML5 elements.
+
 ** Newsticker
 
 ---
@@ -545,6 +560,10 @@ output of the lines.
 This connection method accesses WSL containers on MS-Windows.
 
 +++
+*** New optional connection method "encapsule".
+It allows accessing system containers provided by Encapsule.
+
++++
 *** Tramp is more strict now in expanding the tilde "~USER".
 If this isn't possible, an error is raised.  This happens often in test
 functions, which use example file names like "/ssh:host:~user/file.txt".
@@ -611,7 +630,7 @@ weight in the United Kingdom and Ireland.
 *** 'speedbar-easymenu-definition-trailer' is a variable again.
 
 *** New named commands for a few keybindings.
-Specifically:
+
 - 'speedbar-switch-back-to-previous-display-mode' bound to 'r'.
 - 'speedbar-switch-to-quick-buffer-display-mode' bound to 'b'.
 - 'speedbar-switch-to-files-display-mode' bound to 'f'.
@@ -619,22 +638,21 @@ Specifically:
 - 'speedbar-delete' bound to 'Q'.
 
 *** Add 'h' keybinding to 'describe-mode' in 'speedbar-mode-map'.
- 
+
 ** Gnus
 
 +++
 *** Support for non-ASCII IMAP search queries.
 Historically, support for non-ASCII search queries relied on
-vendor-specific extensions.  The partial implementation of RFC 9755
-(Bug#81684) adds unified support for arbitrary UTF-8 characters in
-search queries.  The "UTF8=ACCEPT" extension is necessary for this
-to work.
+vendor-specific extensions.  The partial implementation of RFC 9755 adds
+unified support for arbitrary UTF-8 characters in search queries.  The
+"UTF8=ACCEPT" extension is necessary for this to work.
 
 +++
 *** New server variable 'nnimap-native-utf8'.
-If non-'nil', enables native UTF-8 support in nnimap via RFC 9755
-(Bug#81684).  The variable is configurable per server and has no effect
-if the remote IMAP server lacks the "UTF8=ACCEPT" extension.
+If non-nil, enables native UTF-8 support in nnimap via RFC 9755.  The
+variable is configurable per server and has no effect if the remote IMAP
+server lacks the "UTF8=ACCEPT" extension.
 
 ** D-Bus
 
@@ -654,7 +672,7 @@ which the defined analyzer should apply (or a single symbol, as before).
 This makes it easy to specify the same analyzer for multiple functions.
 
 *** New macro 'elisp-scope-define-function-spec'.
-This macro in a declarative alternative to
+This macro is a declarative alternative to
 'elisp-scope-define-function-analyzer'.  It lets you tell Emacs how to
 analyze the arguments of a function by declaring the specification of
 each argument, rather than implementing an analyzer function as you
@@ -667,6 +685,20 @@ warnings during byte compilation upon startup.  Now, the
 'no-byte-compile' file-local variable set non-nil.  This also affects
 native-compilation, in that any ".dir-locals*" files are no longer
 natively compiled.
+
+** Tab line
+
+*** New functions to switch between tab groups.
+When the Tab line groups buffers, the user can switch between groups
+with 'tab-line-switch-to-next-group' and
+'tab-line-switch-to-prev-group'.  The default keybindings for these
+functions are:
+
+- 'tab-line-switch-to-next-group' bound to 'C-x <UP>'
+- 'tab-line-switch-to-prev-group' bound to 'C-x <DOWN>'
+
+Both functions will automatically switch to the last buffer edited in
+that group.
 
 
 * New Modes and Packages in Emacs 32.1
@@ -752,6 +784,12 @@ Admittedly, this is not quite true.  We know of the following exceptions:
   constant factor.  [ This is because of a conflict between two
   optimizations: one brings the constant factor down significantly,
   the other makes the matching algorithm linear-time.  ]
+
+** 'length<', 'length=', and 'length>' now have well-defined behavior on
+dotted and cyclic lists.  They now treat dotted lists as having lengths
+equal to their number of conses, and treat cyclic lists as having
+infinite length.  Formerly they were inconsistent in this area, and
+sometimes signaled errors.
 
 +++
 ** Support for canvas image objects.
@@ -846,6 +884,10 @@ result in the locale-specific collation order one might see in Dired.
 These functions convert between numbers and their Roman numeral forms.
 They were previously part of 'rst-mode' (as 'rst-arabic-to-roman' and
 'rst-roman-to-arabic'), but are now available as autoloaded functions.
+
+** The macro 'with-delayed-message' now supports temporary messages.
+If desired, it can restore the previous message after its body finishes.
+This is useful to avoid delayed messages sticking around.
 
 
 * Changes in Emacs 32.1 on Non-Free Operating Systems

@@ -5466,7 +5466,8 @@ FRAME defaults to the selected frame if it is nil or omitted.  */)
 (Lisp_Object font, Lisp_Object ch, Lisp_Object frame)
 {
   struct frame *f;
-  CHECK_FONT (font);
+  if (!(FONT_ENTITY_P (font) || FONT_OBJECT_P (font)))
+    wrong_type_argument (Qfont_entity_or_font_object, font);
   CHECK_CHARACTER (ch);
 
   if (NILP (frame))
@@ -6033,6 +6034,7 @@ syms_of_font (void)
 
   DEFSYM (Qfont_extra_type, "font-extra-type");
   DEFSYM (Qfont_driver_superseded_by, "font-driver-superseded-by");
+  DEFSYM (Qfont_entity_or_font_object, "font-entity-or-font-object");
 
   scratch_font_spec = Ffont_spec (0, NULL);
   staticpro (&scratch_font_spec);

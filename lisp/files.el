@@ -6952,21 +6952,28 @@ If FILE1 or FILE2 does not exist, the return value is unspecified."
                      (find-file-name-handler file2 'file-equal-p))))
     (if handler
         (funcall handler 'file-equal-p file1 file2)
-      (let (f1-attr f2-attr)
-        (and (setq f1-attr (file-attributes (file-truename file1)))
-	     (setq f2-attr (file-attributes (file-truename file2)))
-             (progn
-               ;; Haiku systems change the file's last access timestamp
-               ;; every time `stat' is called.  Make sure to not compare
-               ;; the timestamps in that case.
-               (or (equal f1-attr f2-attr)
-                   (when (and (eq system-type 'haiku)
-                              (consp (nthcdr 4 f1-attr))
-                              (consp (nthcdr 4 f2-attr)))
-                     (ignore-errors
-                       (setcar (nthcdr 4 f1-attr) nil)
-                       (setcar (nthcdr 4 f2-attr) nil))
-	             (equal f1-attr f2-attr)))))))))
+      (let ((f1 (file-truename file1))
+            (f2 (file-truename file2))
+            f1-attr f2-attr)
+        ;; Quick test of identical file names avoids 'file-attributes'
+        ;; test and also works around any possible race conditions which
+        ;; could change the files behind our back.
+        (or (string-equal (directory-file-name f1)
+                          (directory-file-name f2))
+            (and (setq f1-attr (file-attributes f1))
+	         (setq f2-attr (file-attributes f2))
+                 (progn
+                   ;; Haiku systems change the file's last access timestamp
+                   ;; every time `stat' is called.  Make sure to not compare
+                   ;; the timestamps in that case.
+                   (or (equal f1-attr f2-attr)
+                       (when (and (eq system-type 'haiku)
+                                  (consp (nthcdr 4 f1-attr))
+                                  (consp (nthcdr 4 f2-attr)))
+                         (ignore-errors
+                           (setcar (nthcdr 4 f1-attr) nil)
+                           (setcar (nthcdr 4 f2-attr) nil))
+	                 (equal f1-attr f2-attr))))))))))
 
 (defun file-in-directory-p (file dir)
   "Return non-nil if DIR is a parent directory of FILE.
@@ -8540,9 +8547,11 @@ normally equivalent short `-D' option is just passed on to
 			 ;; quote switches that use patterns
 			 ;; such as "--ignore=PATTERN" (bug#71935).
 			 (mapconcat #'shell-quote-wildcard-pattern
-				    (if (stringp switches)
-					(split-string-and-unquote switches)
-				      switches)
+                                    (delete
+                                     "--"
+				     (if (stringp switches)
+					 (split-string-and-unquote switches)
+				       switches))
 				    " ")
 			 " -- "
 			 ;; Quote some characters that have
@@ -8567,11 +8576,13 @@ normally equivalent short `-D' option is just passed on to
 	    (apply #'call-process
 		   insert-directory-program nil (list t errfile) nil
 		   (append
-		    (if (listp switches) switches
-		      (unless (equal switches "")
-			;; Split the switches at any spaces so we can
-			;; pass separate options as separate args.
-			(split-string-and-unquote switches)))
+                    (delete
+                     "--"
+		     (if (listp switches) switches
+		       (unless (equal switches "")
+			 ;; Split the switches at any spaces so we can
+			 ;; pass separate options as separate args.
+			 (split-string-and-unquote switches))))
 		    ;; Avoid lossage if FILE starts with `-'.
 		    '("--")
 		    (list file)))))
