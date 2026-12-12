@@ -196,7 +196,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>. */
 # ifndef HASH_Lisp_User_Ptr_7DC5544B44
 #  error "struct Lisp_User_Ptr changed"
 # endif
-# ifndef HASH_thread_state_B80B5DE649
+# ifndef HASH_thread_state_74C837A833
 #  error "struct thread_state changed"
 # endif
 # ifndef HASH_Lisp_Mutex_744F44A86D
@@ -4217,7 +4217,7 @@ igc_xpalloc_specpdl (union specbinding *pdlvec, ptrdiff_t *pdlvecsize,
 		     ptrdiff_t nitems_incr_min, ptrdiff_t nitems_max)
 {
   struct igc_root_list *r = root_find (pdlvec);
-  if (!r && r->d.ambig)
+  if (r && r->d.ambig)
     /* Not yet implemented.  */
     emacs_abort ();
   return igc_xpalloc (pdlvec, pdlvecsize, nitems_incr_min, nitems_max,
@@ -4761,26 +4761,6 @@ process_all_messages (void)
 {
   while (process_one_message (global_igc))
     ;
-}
-
-/* Discard entries for killed buffers from LIST and return the resulting
-   list.  Used in window-{next,prev}-buffers.  */
-
-Lisp_Object
-igc_discard_killed_buffers (Lisp_Object list)
-{
-  Lisp_Object *prev = &list;
-  for (Lisp_Object tail = list; CONSP (tail); tail = XCDR (tail))
-    {
-      Lisp_Object buf = XCAR (tail);
-      if (CONSP (buf))
-	buf = XCAR (buf);
-      if (BUFFERP (buf) && !BUFFER_LIVE_P (XBUFFER (buf)))
-	*prev = XCDR (tail);
-      else
-	prev = xcdr_addr (tail);
-    }
-  return list;
 }
 
 struct igc_buffer_it
