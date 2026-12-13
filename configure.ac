@@ -1445,7 +1445,7 @@ case "${canonical}" in
   ;;
 
   ## FreeBSD ports
-  *-*-freebsd* )
+  *-*-freebsd* | *-*-midnightbsd* )
     opsys=freebsd
   ;;
 
