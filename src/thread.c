@@ -83,7 +83,7 @@ extern volatile int interrupt_input_blocked;
 
 
 
-static void
+void
 release_global_lock (void)
 {
   sys_mutex_unlock (&global_lock);
@@ -167,7 +167,7 @@ post_acquire_global_lock (struct thread_state *self)
   post_acquire_global_lock_1 (self, true);
 }
 
-static void
+void
 acquire_global_lock (struct thread_state *self)
 {
   sys_mutex_lock (&global_lock);
@@ -685,7 +685,11 @@ struct select_args
   fd_set *wfds;
   fd_set *efds;
   struct timespec *timeout;
+#ifdef WINDOWSNT
+  struct thread_state *sigmask;
+#else
   sigset_t *sigmask;
+#endif
   int result;
 };
 
@@ -732,7 +736,14 @@ thread_select (select_func *func, int max_fds, fd_set *rfds,
   sa.wfds = wfds;
   sa.efds = efds;
   sa.timeout = timeout;
+#ifndef WINDOWSNT
   sa.sigmask = sigmask;
+#else
+  /* Windows emulation of pselect doesn't need the signal mask, but it
+     does need the current thread.  Kludge alert! */
+  (void)sigmask;
+  sa.sigmask = current_thread;
+#endif
 #if defined HAVE_ANDROID && !defined ANDROID_STUBIFY
   android_before_select ();
 #endif /* HAVE_ANDROID && !defined ANDROID_STUBIFY */
