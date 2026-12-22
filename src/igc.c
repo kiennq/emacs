@@ -3952,81 +3952,64 @@ igc_park_arena (void)
   return count;
 }
 
+typedef igc_root_list *(*root_create_fn) (struct igc *gc, void *start,
+					  void *end,
+					  const char *label);
+
+static void *
+igc_zalloc (size_t size, root_create_fn create_root,
+	    const char *label)
+{
+  void *p = xzalloc (size);
+  create_root (global_igc, p, (char *) p + size, label);
+  return p;
+}
+
 Lisp_Object *
 igc_xalloc_lisp (size_t n, const char *label)
 {
-  size_t size = n * sizeof (Lisp_Object);
-  void *p = xzalloc (size);
-  root_create_exact (global_igc, p, (char *) p + size, scan_exact, label);
-  return p;
+  static_assert (NIL_IS_ZERO);
+  return igc_zalloc (n * sizeof (Lisp_Object), root_create_lisp,
+		     label);
 }
 
 void *
 igc_xalloc_raw (size_t n, const char *label)
 {
-  size_t size = n * sizeof (void *);
-  void *p = xzalloc (size);
-  root_create_exact (global_igc, p, (char *) p + size, scan_ptr_exact,
-		     label);
-  return p;
+  return igc_zalloc (n * sizeof (void *), root_create_raw, label);
 }
 
 void *
 igc_xzalloc_ambig (size_t size, const char *label)
 {
-  /* Can't make a root that has zero length.  Want one to be able to
-     detect calling igc_xfree on something not having a root.  */
-  if (size == 0)
-    size = IGC_ALIGN_DFLT;
-  size = ROUNDUP (size, IGC_ALIGN_DFLT);
-  void *p = xzalloc (size);
-  void *end = (char *) p + size;
-  root_create_ambig (global_igc, p, end, label);
-  return p;
+  if (size == 0)		/* save_current_matrix wants this */
+    size = sizeof (mps_word_t);
+
+  /* currently needed for SAFE_ALLOCA */
+  size = ROUNDUP (size, sizeof (mps_word_t));
+
+  return igc_zalloc (size, root_create_ambig, label);
 }
 
 void *
-igc_realloc_ambig (void *block, size_t size)
+igc_realloc_ambig (void *block, size_t size, const char *label)
 {
   if (block == NULL)
-    return igc_xzalloc_ambig (size, __func__);
+    return igc_xzalloc_ambig (size, label);
 
-  void *p = xzalloc (size);
+  if (size == 0)
+    emacs_abort ();		/* not yet implemented */
+
   struct igc *gc = global_igc;
-  struct igc_root_list *r = root_find (block);
-  igc_assert (r);
-  eassume (r != NULL);
-
-  /* Work around GCC bug 125471.  */
-  #if GNUC_PREREQ (14, 0, 0)
-   #pragma GCC diagnostic push
-   #pragma GCC diagnostic ignored "-Wnull-dereference"
-  #endif
-  ptrdiff_t old_size = (char *) r->d.end - (char *) r->d.start;
-  #if GNUC_PREREQ (14, 0, 0)
-   #pragma GCC diagnostic pop
-  #endif
-
-  ptrdiff_t min_size = min (old_size, size);
-  root_create_ambig (gc, p, (char *) p + size, "realloc-ambig");
-  mps_word_t *old_pw = block;
-  mps_word_t *new_pw = p;
-  for (ptrdiff_t i = 0; i < min_size / sizeof (mps_word_t); i++)
-    {
-      /* This is volatile so it's on the stack, where MPS sees it and it
-	 pins its references.  Omitting the "volatile" would mean the
-	 compiler might optimize it away, keeping only the heap copy.  */
-      volatile mps_word_t word = old_pw[i];
-      eassert (memcmp ((void *) &word, old_pw + i, sizeof word) == 0);
-      new_pw[i] = word;
-    }
-  memcpy (new_pw + (min_size / sizeof (mps_word_t)),
-	  old_pw + (min_size / sizeof (mps_word_t)),
-	  min_size % sizeof (mps_word_t));
-  igc_xfree (block);
-  return p;
+  void *block2;
+  IGC_WITH_CLAMPED (gc)
+  {
+    igc_destroy_root_with_start (block);
+    block2 = xrealloc (block, size);
+    root_create_ambig (gc, block2, (char *) block2 + size, label);
+  }
+  return block2;
 }
-
 
 void
 igc_xfree (void *p)
@@ -4036,10 +4019,6 @@ igc_xfree (void *p)
   igc_destroy_root_with_start (p);
   xfree (p);
 }
-
-typedef igc_root_list *(*root_create_fn) (struct igc *gc, void *start,
-					  void *end,
-					  const char *label);
 
 static void *
 igc_xpalloc (void *old_pa, ptrdiff_t *nitems,
@@ -4191,15 +4170,10 @@ Lisp_Object *
 igc_xnrealloc_lisp (ptrdiff_t nitems_old, Lisp_Object *old,
 		    ptrdiff_t nitems_new, const char *label)
 {
-  ptrdiff_t nbytes = nitems_new * word_size;
-  Lisp_Object *new = xzalloc (nbytes);
-  static_assert (NIL_IS_ZERO);
-  root_create_exact (global_igc, new, new + nitems_new, scan_exact,
-		     label);
+  Lisp_Object *new = igc_xalloc_lisp (nitems_new, label);
   for (ptrdiff_t i = 0, n = min (nitems_old, nitems_new); i < n; i++)
     new[i] = old[i];
-  igc_destroy_root_with_start (old);
-  xfree (old);
+  igc_xfree (old);
   return new;
 }
 
