@@ -302,8 +302,10 @@ separated by a space."
   "If non-nil, is the maximum distance to search for matching `/'."
   :type '(choice (const nil) integer))
 
-(defconst sgml-namespace-re "[_[:alpha:]][-_.[:alnum:]]*")
-(defconst sgml-name-re "[_:[:alpha:]][-_.:[:alnum:]]*")
+(rx-define sgml-namespace (seq (any ?_   alpha) (* (any "-_."  alnum))))
+(rx-define sgml-name      (seq (any "_:" alpha) (* (any "-_.:" alnum))))
+(defconst sgml-namespace-re (rx sgml-namespace))
+(defconst sgml-name-re (rx sgml-name))
 (defconst sgml-tag-name-re (concat "<\\([!/?]?" sgml-name-re "\\)"))
 (defconst sgml-attrs-re
   ;; This pattern cannot begin with a character matched by the end of
@@ -312,6 +314,10 @@ separated by a space."
 (defconst sgml-start-tag-regex (concat "<" sgml-name-re sgml-attrs-re)
   "Regular expression that matches a non-empty start tag.
 Any terminating `>' or `/' is not matched.")
+
+; Matches at least one end tag and any whitespace in between end tags.
+(rx-define sgml-end-tags
+  (+ (seq "</" sgml-name (* space) ">" (* (any " \t")))))
 
 (defface sgml-namespace
   '((t (:inherit font-lock-builtin-face)))
@@ -691,11 +697,25 @@ Behaves electrically if `sgml-quick-keys' is non-nil."
    ((eq sgml-quick-keys 'indent)
     (insert-char ?/ 1)
     (indent-according-to-mode))
-   ((eq sgml-quick-keys 'close)
-    (delete-char -1)
-    (sgml-close-tag))
+   ((and (eq sgml-quick-keys 'close)
+         ;; If `sgml-slash--close-maybe' returns nil, fall through to
+         ;; `insert-char' case below.
+         (sgml-slash--close-maybe)))
    (t
     (insert-char ?/ arg))))
+
+(defun sgml-slash--close-maybe ()
+  "Assume preceding character is < and close tag."
+  (when-let* ((tag (save-excursion
+                     (backward-char)
+                     (and (eq 'text (car (sgml-lexical-context)))
+                          (sgml-close-tag--get-tag)))))
+    (insert "/" (sgml-tag-name tag))
+    ;; Use `self-insert-command' so that if `electric-pair-mode' is active its
+    ;; hooks get triggered.
+    (self-insert-command 1 ?>)
+    (indent-according-to-mode)
+    t))
 
 (defun sgml-slash-matching (arg)
   "Insert `/' and display any previous matching `/'.
@@ -1711,15 +1731,18 @@ LCON is the lexical context, if any."
        (+ (current-column) sgml-basic-offset)))
 
     ('text
-     (while (looking-at "</")
-       (sgml-forward-sexp 1)
-       (skip-chars-forward " \t"))
+     ;; Skip over all close tags we might be looking at.  Note that we
+     ;; might be looking at an unfinished close tag, don’t move past
+     ;; those since we don’t know where they end.
+     (when (looking-at (rx sgml-end-tags))
+       (goto-char (match-end 0)))
      (let* ((here (point))
-	    (unclosed (and ;; (not sgml-xml-mode)
-		       (looking-at sgml-tag-name-re)
-		       (assoc-string (match-string 1)
-				     sgml-unclosed-tags 'ignore-case)
-		       (match-string 1)))
+            (at-end-tag (looking-at "</"))
+	    (unclosed (and (not sgml-xml-mode)
+                           (looking-at sgml-tag-name-re)
+                           (assoc-string (match-string 1)
+                                         sgml-unclosed-tags 'ignore-case)
+                           (match-string 1)))
 	    (context
 	     ;; If possible, align on the previous non-empty text line.
 	     ;; Otherwise, do a more serious parsing to find the
@@ -1767,8 +1790,12 @@ LCON is the lexical context, if any."
 	;; Otherwise, just follow the rules.
 	(t
 	 (goto-char there)
-	 (+ (current-column)
-	    (* sgml-basic-offset (length context)))))))))
+         (max 0 (+ (current-column)
+                   (* sgml-basic-offset (length context))
+                   ;; If we got to an unfinished "</", reduce its
+                   ;; indention as if it was an end tag for the element
+                   ;; we’re in.
+                   (if at-end-tag (- sgml-basic-offset) 0)))))))))
 
 (defun sgml-indent-line ()
   "Indent the current line as SGML."
